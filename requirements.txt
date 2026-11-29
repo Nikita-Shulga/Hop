@@ -8,3 +8,4 @@ zeroconf>=0.100
 pyperclip>=1.8
 aiortc>=1.9
 pyobjc-framework-libdispatch; sys_platform == "darwin"
+certifi>=2024.2.2

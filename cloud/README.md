@@ -45,22 +45,37 @@ Everything here fits Cloudflare's free plan: Workers (100,000 requests a day), D
 SQLite storage, and the static viewer files. An idle computer costs nothing (its connection "hibernates"),
 and connecting uses only a handful of requests.
 
-## Optional: relay for hard networks
+## Add the relay for connections from other networks
 
-Most connections go directly between your devices. Some networks don't allow that (strict office or
-hotel Wi-Fi, some mobile carriers), and then the connection fails with *"Couldn't reach that computer
-directly."* For those, you can add Cloudflare's relay (TURN):
+Most connections go directly between your devices. Many networks don't allow that: home internet behind
+your provider's shared address (CGNAT, common on mobile broadband and some fibre plans), mobile data,
+hotel and office Wi-Fi. Then the connection fails with *"Couldn't reach that computer directly."* Hop's
+window says so under **Internet access** when your server has no relay. Adding Cloudflare's relay (TURN)
+takes two minutes in the dashboard; no command line needed:
 
-1. Cloudflare dashboard → **Realtime** → **TURN Server** → create a TURN key.
-2. Add its ID and API token to the Worker:
-   ```bash
-   npx wrangler secret put TURN_KEY_ID
-   npx wrangler secret put TURN_KEY_API_TOKEN
-   ```
+1. In the Cloudflare dashboard, open **Realtime → TURN Server** and **Create** a TURN key. Copy its
+   **Turn Token ID** and its **API Token** (shown only once).
+2. Open **Workers & Pages →** your Hop server **→ Settings → Variables and Secrets** and **Add** two
+   variables of type **Secret**:
+   - `TURN_KEY_ID` = the Turn Token ID
+   - `TURN_KEY_API_TOKEN` = the API Token
+3. **Deploy**. Nothing changes on your computers: Hop asks the server for the relay on every connection,
+   and the warning in Hop's window disappears.
 
+With the command line instead: `npx wrangler secret put TURN_KEY_ID` and
+`npx wrangler secret put TURN_KEY_API_TOKEN` in this folder.
+
+Only people with your private address (`/k/<key>`) get relay details, so strangers can't use it.
 Relay traffic is **free for the first 1,000 GB a month, then $0.05 per GB** (Cloudflare's pricing). It is
 only used when a direct connection is impossible. Without these secrets nothing is ever relayed, so there
 is nothing to pay.
+
+## Updating your server
+
+Secrets and your private address survive updates. To update a server you made with the command line,
+run `npm run deploy` again here. If your Worker has a different name than `hop` (for example one you
+renamed or created earlier), deploy to it by name so its address stays the same:
+`npx wrangler deploy --name <your-worker-name>` (after `npm run build`).
 
 ## Try it locally
 

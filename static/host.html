@@ -172,6 +172,8 @@ main::-webkit-scrollbar{width:0}
 .net-body .crow{height:auto}
 .net-err{font-size:12px;line-height:16px;color:var(--red-text)}
 .net-err:empty{display:none}
+.net-warn{font-size:12px;line-height:16px;color:var(--amber-text)}
+.net-warn .link{font-size:12px;margin-left:4px}
 .url-form{display:flex;gap:8px;align-items:center}
 .url-form .input{flex:1;min-width:0;height:30px;font-size:12px}
 .nstep{display:flex;align-items:center;gap:12px}
@@ -270,6 +272,7 @@ main::-webkit-scrollbar{width:0}
           <form id="net-pw-edit" class="pin-edit hidden" autocomplete="off"><input id="net-pw-input" class="input" maxlength="64" placeholder="At least 8 characters, letters and digits" aria-label="New internet password" data-i18n-ph="h.pwPlaceholder" data-i18n-aria="h.newNetPassword" spellcheck="false" autocapitalize="off"><button class="button" type="submit" data-i18n="c.save">Save</button><button class="link" type="button" id="net-pw-cancel" data-i18n="c.cancel">Cancel</button></form>
           <div class="crow"><div class="clinks"><button id="net-pw-new" class="link" data-i18n="h.newPassword">New password</button><button id="net-pw-set" class="link" data-i18n="h.setPassword">Set password…</button></div><div class="clinks"><button id="net-qr-toggle" class="link" title="Scan with your phone to connect from anywhere" data-i18n-title="h.phoneTitle">Phone</button><button id="net-link" class="link" title="Copy a link that opens Hop with this ID filled in" data-i18n-title="h.copyLinkTitle" data-i18n="h.copyLink">Copy link</button></div></div>
           <div id="net-qr-row" class="net-qr-row hidden"><div id="net-qr" class="qr" title="Scan with your phone's camera" data-i18n-title="h.scanTitle"></div><div class="stext"><strong data-i18n="h.phoneAnywhere">Connect your phone from anywhere</strong><small data-i18n="h.phoneAnywhereHint">Scan with the camera, then enter the password. Add it to the Home Screen and it opens like an app, on any network.</small></div></div>
+          <div id="net-relay" class="net-warn hidden"><span data-i18n="h.netNoRelay">Your connection server has no relay, so devices on other networks (mobile data, hotels, abroad) often can’t connect.</span><button id="net-relay-how" class="link" type="button" data-i18n="h.netRelayHow">How to add it</button></div>
           <div id="net-err" class="net-err" role="alert"></div>
         </div>
       </div>
@@ -884,6 +887,7 @@ function renderNet(s){
     text('net-pw-toggle',netPwShown?t('c.hide'):t('c.show'));
     $('net-pw-edit').classList.toggle('hidden',!netEditing);
     text('net-err',st==='error'?(c.error||''):'');
+    $('net-relay').classList.toggle('hidden',!(st==='online'&&c.relay===false));
     const q=$('net-qr');if(c.qr&&q.dataset.key!==c.link){q.dataset.key=c.link;q.innerHTML=c.qr;}
     $('net-qr-row').classList.toggle('hidden',!netQrOpen);text('net-qr-toggle',netQrOpen?t('h.hideQr'):t('h.phone'));
   }
@@ -893,6 +897,7 @@ let netSetupOpen=false,netQrOpen=false,netOwnServer=false;
 $('net-other').addEventListener('click',()=>{netOwnServer=true;netSetupOpen=true;if(state)renderNet(state);});
 $('net-qr-toggle').addEventListener('click',()=>{netQrOpen=!netQrOpen;if(state)renderNet(state);});
 $('net-deploy').addEventListener('click',()=>act2('link',{which:'deploy'}));
+$('net-relay-how').addEventListener('click',()=>act2('link',{which:'relay'}));
 $('net-toggle').addEventListener('change',async e=>{
   const c=(state&&state.cloud)||{};
   if(e.target.checked&&!c.url){e.target.checked=false;netSetupOpen=true;if(state)renderNet(state);$('net-url').focus();return;}

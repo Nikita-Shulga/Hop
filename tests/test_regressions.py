@@ -105,6 +105,45 @@ async def test_remote_upload_download_and_duplicate_names(remote_session, tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_remote_mouse_press_reaches_the_mouse_not_the_file_download(remote_session, monkeypatch):
+    """`down` is also the file-download request over the internet; mouse presses must still press."""
+    s = remote_session
+    s.monitors = [{"index": 1, "left": 0, "top": 0, "width": 1920, "height": 1080}]
+    calls = []
+    monkeypatch.setattr(s, "_run_input", lambda fn, *args: calls.append((fn.__name__, args[1:])))
+    downloads = []
+    monkeypatch.setattr(s, "_download", lambda d: downloads.append(d) or asyncio.sleep(0))
+    for msg in ({"t": "down", "b": "left", "x": 0.25, "y": 0.5},
+                {"t": "move", "x": 0.3, "y": 0.5},
+                {"t": "up", "b": "left", "x": 0.3, "y": 0.5},
+                {"t": "down", "b": "right", "x": 0.1, "y": 0.1},
+                {"t": "up", "b": "right", "x": 0.1, "y": 0.1},
+                {"t": "click", "b": "left", "x": 0.5, "y": 0.5, "n": 2}):
+        await s.handle(msg)
+    assert calls == [("button", ("left", 0.25, 0.5, True)),
+                     ("move", (0.3, 0.5)),
+                     ("button", ("left", 0.3, 0.5, False)),
+                     ("button", ("right", 0.1, 0.1, True)),
+                     ("button", ("right", 0.1, 0.1, False)),
+                     ("click", ("left", 0.5, 0.5, 2))]
+    assert downloads == []
+    await s.handle({"t": "down", "id": "d1", "name": "report.pdf"})
+    await asyncio.sleep(0)
+    assert downloads == [{"t": "down", "id": "d1", "name": "report.pdf"}]
+    assert len(calls) == 6
+
+
+@pytest.mark.asyncio
+async def test_remote_mouse_press_is_ignored_when_view_only(remote_session, monkeypatch):
+    s = remote_session
+    s.server.cfg["allowControl"] = False
+    calls = []
+    monkeypatch.setattr(s, "_run_input", lambda fn, *args: calls.append(fn.__name__))
+    await s.handle({"t": "down", "b": "left", "x": 0.5, "y": 0.5})
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_remote_upload_cancel_and_bad_base64(remote_session, tmp_path):
     s = remote_session
     for ending in ({"t": "up.abort"}, {"t": "up.data", "d": "!!!"}):
@@ -174,6 +213,53 @@ def test_input_releases_held_keys_and_buttons(monkeypatch):
     assert keyboard.release.call_count == 2
     mouse.release.assert_called_once_with(host.Button.left)
     assert not state.held_buttons and not state.held_keys
+
+
+def test_user_activity_is_rate_limited_but_session_start_forces_it(monkeypatch):
+    moves = []
+    monkeypatch.setattr(host, "OS_NAME", "windows")
+    monkeypatch.setattr(host, "_win_zero_mouse_move", lambda: moves.append(1) or True)
+    activity = host.UserActivity()
+    assert activity.declare() is True
+    assert activity.declare() is False      # a burst of pointer moves wakes the system once a second
+    assert activity.declare(force=True) is True
+    assert len(moves) == 2
+    monkeypatch.setattr(host, "OS_NAME", "linux")
+    assert activity.declare(force=True) is False and len(moves) == 2
+
+
+def test_windows_pointer_moves_count_as_user_activity(monkeypatch):
+    """SetCursorPos isn't activity on Windows: a dark display stayed dark for internet viewers."""
+    activity = Mock()
+    monkeypatch.setattr(host, "ACTIVITY", activity)
+    monkeypatch.setattr(host, "mouse", Mock())
+    mon = {"left": 0, "top": 0, "width": 100, "height": 100}
+    monkeypatch.setattr(host, "OS_NAME", "windows")
+    host.InputState().move(mon, 0.5, 0.5)
+    activity.declare.assert_called_once_with()
+    monkeypatch.setattr(host, "OS_NAME", "mac")  # posted mouse events already count there
+    host.InputState().move(mon, 0.5, 0.5)
+    activity.declare.assert_called_once_with()
+
+
+@pytest.mark.skipif(host.OS_NAME != "windows", reason="Windows input API")
+def test_windows_zero_mouse_move_is_accepted_and_keeps_the_pointer():
+    before = host.mouse.position
+    accepted = host._win_zero_mouse_move()
+    assert host.mouse.position == before
+    if not accepted:  # e.g. a CI machine without an interactive input desktop
+        pytest.skip("SendInput isn't accepted in this session")
+
+
+@pytest.mark.asyncio
+async def test_session_start_wakes_the_display(server, monkeypatch):
+    calls = []
+    monkeypatch.setattr(host, "ACTIVITY", Mock(declare=lambda force=False: calls.append(force)))
+    monkeypatch.setattr(host, "list_monitors", Mock(side_effect=RuntimeError("no screen in test")))
+    session = host.Session(server, Socket(), "test")
+    await session.run()
+    session.inp_ex.shutdown(wait=True)
+    assert calls == [True]
 
 
 def test_shared_file_path_boundary(tmp_path, monkeypatch):

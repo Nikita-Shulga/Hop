@@ -292,6 +292,9 @@ which copies the picked file in) to offer them to viewers.
   - Download: `{"t":"down","id","name"}` → `down.start {id,name,size}`, `down.data {id,d: base64 ≤ 40000 bytes}`…,
     `down.end {id}` or `down.err {id,msg}`; viewer may send `down.abort {id}`. Host waits while the channel
     buffer exceeds 1 MiB.
+  - `down` is also the mouse button press `{"t":"down","b","x","y"}` on the same channel. The host treats a
+    `down` as a file download only when it has a string `name` and no `b`; every other `down` is the mouse
+    (before 2.2.1 every internet `down` was taken as a download, so mouse presses never happened).
   - Upload (needs control): `up.start {id,name,size}` → `up.ready {id}` | `up.err {id,msg}`; then
     `up.data {id,d: base64 ≤ 36000 bytes}`… (viewer waits while bufferedAmount > 1 MiB), `up.end {id}` →
     `up.done {id,name}`; `up.abort {id}` cancels. 4 GB limit; written to a hidden `.part` file, renamed at the end.
@@ -382,3 +385,23 @@ which copies the picked file in) to offer them to viewers.
   of the same name is already listed (e.g. on this Wi-Fi).
 - Host window: such rows show **Connect** → `POST /api/host/connect {"cloud": id}` (the window opens at `#id=…`
   and signs in by itself when it remembers the password) and **×** → `POST /api/host/device/forget {"cloud": id}`.
+
+---------------------------------------------------------------------------------------------------
+# v2.2.1: display wake-up
+- When a viewer signs in (Wi-Fi or internet) the host declares user activity once, so a display that turned
+  itself off comes back on (otherwise capture shows a stale picture until something wakes it). Windows: a
+  zero-distance `SendInput` mouse move (counts as real input, doesn't move the pointer). macOS: `caffeinate -u -t 2`.
+- Windows moves the pointer with `SetCursorPos` (pynput), which isn't activity: each viewer `move` also declares
+  activity, at most once a second, so the display stays on and idle timers restart while someone works remotely.
+  Clicks, scrolling and keys already use `SendInput`. Keep awake (`ES_DISPLAY_REQUIRED`) still only *prevents*
+  display sleep; it doesn't turn a dark display back on.
+
+# v2.2.1: relay status, trusted HTTPS
+- Host status `cloud.relay`: `true` / `false` when the connection server's `/api/ice` (fetched right after each
+  connect, and for every viewer) does / doesn't include a `turn:`/`turns:` server with credentials; `null` while
+  unknown or off. A failed fetch keeps the last answer. The host window warns when online with `relay === false`
+  and opens the server guide's relay section via `POST /api/host/link {"which": "relay"}`.
+- HTTPS from the host (connection server, updates) uses `hop_tls.client_context()`: the system's roots plus
+  certifi's, full verification. `SSL_CERT_FILE` defaults to certifi's file (a user's own value is kept) so aioice's
+  TLS relay context finds roots too. Python on macOS has no keychain access; packaged apps otherwise looked in the
+  build machine's OpenSSL folder.

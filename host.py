@@ -108,7 +108,7 @@ except Exception as _remote_exc:  # pragma: no cover
     REMOTE_ERROR = str(_remote_exc)
 
 APP = "hop"
-VERSION = os.environ.get("HOP_TEST_VERSION") or "2.2.0"  # HOP_TEST_VERSION: pretend to be older, to test updates
+VERSION = os.environ.get("HOP_TEST_VERSION") or "2.2.1"  # HOP_TEST_VERSION: pretend to be older, to test updates
 DEFAULT_PORT = 8765
 EASY_PORT = 80
 DISCOVERY_PORT = 8766
@@ -146,6 +146,7 @@ MSG_INTERNET_OFF = "Internet access is turned off on that computer"
 PROJECT_REPO = "https://github.com/Nikita-Shulga/Hop"
 DEPLOY_URL = "https://deploy.workers.cloudflare.com/?url=" + PROJECT_REPO + "/tree/main/cloud"
 GUIDE_URL = PROJECT_REPO + "/blob/main/cloud/README.md"
+RELAY_GUIDE_URL = GUIDE_URL + "#add-the-relay-for-connections-from-other-networks"
 CLOUD_PASSWORD_MIN = 8
 PAIR_TIMEOUT = 120.0      # a new internet device waits this long for its code to be typed on the host
 PAIR_TRIES = 3            # wrong codes typed on the host before the request is declined
@@ -1059,6 +1060,76 @@ class KeepAwake(object):
             applied = want
 
 
+_win_input_api = None
+
+
+def _win_zero_mouse_move():
+    """Windows: inject a mouse move of zero distance. It counts as real user input — wakes a display
+    that turned itself off and resets the idle timers — without moving the pointer. Returns success."""
+    global _win_input_api
+    if _win_input_api is None:
+        import ctypes
+        from ctypes import wintypes
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                        ("dwExtraInfo", ctypes.c_size_t)]
+
+        class _INPUTUNION(ctypes.Union):  # sized like the largest INPUT member on every architecture
+            _fields_ = [("mi", MOUSEINPUT), ("_pad", ctypes.c_byte * 32)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+        send = ctypes.windll.user32.SendInput
+        send.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+        send.restype = wintypes.UINT
+        _win_input_api = (ctypes, INPUT, _INPUTUNION, MOUSEINPUT, send)
+    ctypes, INPUT, _INPUTUNION, MOUSEINPUT, send = _win_input_api
+    inp = INPUT(0, _INPUTUNION(mi=MOUSEINPUT(0, 0, 0, 0x0001, 0, 0)))  # INPUT_MOUSE, MOUSEEVENTF_MOVE
+    return send(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) == 1
+
+
+class UserActivity(object):
+    """Tell the system that someone is using it: a display that went dark turns back on, and idle
+    timers (display off, screen saver) start over.
+
+    Needed for viewers: on Windows the pointer is moved with SetCursorPos (pynput), which Windows
+    doesn't count as activity, so a display that had turned itself off stayed off — an internet
+    viewer saw a stale picture — and could turn off in the middle of a session. Session start
+    forces one; Windows pointer moves add more, at most once a second. macOS: `caffeinate -u`
+    (posted mouse events already count as activity there, so only session start needs it).
+    """
+
+    INTERVAL = 1.0
+
+    def __init__(self):
+        self._last = None
+        self._lock = threading.Lock()
+
+    def declare(self, force=False):
+        if OS_NAME not in ("windows", "mac"):
+            return False
+        now = time.monotonic()
+        with self._lock:
+            if not force and self._last is not None and now - self._last < self.INTERVAL:
+                return False
+            self._last = now
+        try:
+            if OS_NAME == "windows":
+                return _win_zero_mouse_move()
+            subprocess.Popen(["/usr/bin/caffeinate", "-u", "-t", "2"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except Exception as e:
+            log.debug("Declaring user activity failed: %s", e)
+            return False
+
+
+ACTIVITY = UserActivity()
+
+
 # --------------------------------------------------------------------------- clipboard
 
 class Clipboard(object):
@@ -1513,6 +1584,8 @@ class InputState(object):
 
     def move(self, mon, x, y):
         mouse.position = self.to_screen(mon, x, y)
+        if OS_NAME == "windows":  # SetCursorPos alone isn't activity: the display could stay dark
+            ACTIVITY.declare()
 
     def button(self, mon, b, x, y, down):
         btn = BUTTONS.get(b)
@@ -1954,9 +2027,11 @@ class HopServer(object):
               "id": cid if enabled else "", "idFormatted": remote.format_id(cid) if (enabled and remote) else "",
               "password": str(self.cfg.get("cloudPassword") or "") if enabled else "",
               "state": "off", "error": ""}
+        st["relay"] = None  # does the server offer a relay? (None = not known yet)
         if enabled and self.cloud is not None:
             st["state"] = self.cloud.state
             st["error"] = i18n.local(self.cloud.error)
+            st["relay"] = getattr(self.cloud, "relay", None)
         if enabled and cid and self.site_key:
             st["link"] = "%s/#id=%s" % (self.private_address(), cid)
             st["qr"] = qr_svg(st["link"])
@@ -2415,7 +2490,7 @@ class HopServer(object):
     async def api_open_link(self, request):
         """Open one of the app's own help pages in the system browser (fixed list, no arbitrary URLs)."""
         d = await self._json_body(request)
-        url = {"deploy": DEPLOY_URL, "guide": GUIDE_URL}.get(str(d.get("which", "")))
+        url = {"deploy": DEPLOY_URL, "guide": GUIDE_URL, "relay": RELAY_GUIDE_URL}.get(str(d.get("which", "")))
         if not url:
             return self._err(i18n.t("err.unknownLink"))
         import webbrowser
@@ -3382,6 +3457,9 @@ class Session(object):
     async def run(self):
         srv = self.server
         features = self.features()
+        # Someone is here to use the computer: turn its display back on if it went dark (otherwise
+        # the picture stays stale until a click, which is easy to mistake for a dead connection).
+        self._run_input(ACTIVITY.declare, True)
         try:
             self.monitors = await self.loop.run_in_executor(self.cap_ex, list_monitors)
             await self.ws.send_str(json.dumps({
@@ -3649,11 +3727,20 @@ class RemoteSession(Session):
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 
+    @staticmethod
+    def is_file_download(d):
+        """`down` is both a mouse button press {t,b,x,y} and a file download request {t,id,name}.
+
+        Only a message that names a file and has no mouse button is a download; every other `down`
+        is the mouse (treating presses as downloads made clicks and drags do nothing over the internet).
+        """
+        return d.get("t") == "down" and "b" not in d and isinstance(d.get("name"), str)
+
     async def handle(self, d):
         t = d.get("t")
         if t == "files.list":
             await self._files_list()
-        elif t == "down":
+        elif self.is_file_download(d):
             self._spawn(self._download(d))
         elif t == "down.abort":
             self._down_abort.add(str(d.get("id") or ""))

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1
+
+- **Clicks work over the internet:** pressing a mouse button over an internet connection was mistaken for a file download request, so the press never reached the computer — clicks, drags and selections did nothing (only Wi-Fi worked). Mouse presses now go through, and file downloads keep working with every viewer version.
+- **The screen wakes up when you connect:** if the computer's display had turned itself off, it stayed off when a viewer connected, so the picture looked frozen. Hop now turns the display back on as soon as someone signs in, on Wi-Fi or over the internet. On Windows, moving the pointer from a viewer also counts as using the computer, so the display no longer turns off while you work remotely.
+- **Hop tells you when your server has no relay:** without one, devices on other networks (mobile data, hotels, a home connection behind the provider's shared address) usually can't connect, and nothing said why. The Internet access card now warns when your connection server offers no relay, with **How to add it**. The server guide now adds the relay in the Cloudflare dashboard, with no command line.
+- **Mac: the connection server and updates work on every Mac:** the Mac app now carries its own trusted root certificates. Before, its HTTPS connections relied on certificate files left over from the build machine, so on Macs without them (no Homebrew, for example) internet access and updates could fail certificate checks.
+
 ## 2.2.0
 
 - **One-click Connect over the internet:** computers you've connected to from Hop's connection window now stay under **Your devices** in the Hop window with a **Connect** button. If the window remembers the password (the default), one click opens the computer and signs in. Remove one with **×**. Computers you connected to before this update appear the next time the connection window opens.

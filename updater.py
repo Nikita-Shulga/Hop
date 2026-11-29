@@ -21,6 +21,7 @@ import time
 import urllib.request
 import zipfile
 
+import hop_tls  # verified HTTPS on Macs that lack the build machine's certificate folder
 from i18n import Text  # English text that the host window shows in its own language
 
 REPO = "Nikita-Shulga/Hop"
@@ -44,7 +45,7 @@ def newer(a, b):
 
 def _get(url, accept="application/octet-stream", timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Hop-updater", "Accept": accept})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=hop_tls.client_context())
 
 
 def installation():

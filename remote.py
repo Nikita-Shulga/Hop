@@ -20,8 +20,9 @@ import secrets
 import time
 from urllib.parse import quote
 
-from aiohttp import ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeError
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, WSMsgType, WSServerHandshakeError
 
+import hop_tls
 from aiortc import (MediaStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection,
                     RTCSessionDescription)
 from aiortc.codecs import h264 as _h264, vpx as _vpx
@@ -32,6 +33,8 @@ from PIL import Image
 from i18n import Text  # status text the host window shows in its own language
 
 log = logging.getLogger("hop.remote")
+
+hop_tls.install_default()  # aioice builds its own TLS context for a relay over TLS
 
 # aiortc's defaults are tuned for webcams (VP8 at most 1.5 Mbit/s). Screen text needs more; the
 # congestion controller still lowers the rate on slow connections.
@@ -247,6 +250,9 @@ class CloudLink(object):
         self.on_change = on_change      # called when status changes (to refresh the host window)
         self.state = "connecting"       # connecting | online | offline | error
         self.error = ""
+        # Does the server hand out a relay (TURN)? None = not known yet. Without one, viewers on networks
+        # that can't reach this computer directly (mobile data, CGNAT, hotels) can't connect at all.
+        self.relay = None
         self.peers = {}                 # sid -> RTCPeerConnection (negotiating or live)
         self._task = None
         self._ws = None
@@ -271,6 +277,7 @@ class CloudLink(object):
             except Exception:
                 pass
         self.peers.clear()
+        self.relay = None
         self._set("offline", "")
 
     def _set(self, state, error=""):
@@ -297,7 +304,8 @@ class CloudLink(object):
         while not self._stopped:
             try:
                 self._set("connecting", self.error)
-                async with ClientSession(timeout=timeout) as http:
+                connector = TCPConnector(ssl=hop_tls.client_context())
+                async with ClientSession(timeout=timeout, connector=connector) as http:
                     self._http = http
                     async with http.ws_connect(self.ws_url(), heartbeat=None, autoping=True,
                                                max_msg_size=1 << 20) as ws:
@@ -306,6 +314,7 @@ class CloudLink(object):
                         log.info("Internet access on: ID %s via %s", format_id(self.host_id), self.base)
                         delay = 1.0
                         pinger = asyncio.ensure_future(self._ping(ws))
+                        checker = asyncio.ensure_future(self._ice_servers())  # learn whether there's a relay
                         try:
                             async for msg in ws:
                                 if msg.type == WSMsgType.TEXT:
@@ -314,6 +323,7 @@ class CloudLink(object):
                                     break
                         finally:
                             pinger.cancel()
+                            checker.cancel()
                             self._ws = None
                         if ws.close_code == 4000:
                             log.warning("Another copy of Hop took over ID %s",
@@ -378,6 +388,28 @@ class CloudLink(object):
             if pc is not None and not getattr(pc, "_lv_answered", False):
                 asyncio.ensure_future(pc.close())
 
+    @staticmethod
+    def has_relay(servers):
+        """True when the list includes a usable relay: a turn:/turns: address with credentials."""
+        for s in servers:
+            urls = s.urls if isinstance(s.urls, list) else [s.urls]
+            if s.username and s.credential and any(
+                    isinstance(u, str) and u.startswith(("turn:", "turns:")) for u in urls):
+                return True
+        return False
+
+    def _set_relay(self, relay):
+        if relay != self.relay:
+            self.relay = relay
+            if relay is False:
+                log.warning("The connection server offers no relay: viewers on networks that can't reach "
+                            "this computer directly won't be able to connect")
+            if self.on_change:
+                try:
+                    self.on_change()
+                except Exception:
+                    pass
+
     async def _ice_servers(self):
         try:
             async with self._http.get(self.base + "/api/ice", params={"k": self.site_key},
@@ -392,7 +424,10 @@ class CloudLink(object):
                     continue
                 out.append(RTCIceServer(urls=urls, username=s.get("username"),
                                         credential=s.get("credential")))
+            self._set_relay(self.has_relay(out))
             return out
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             log.info("ICE server list unavailable (%s); using public STUN", e)
             return [RTCIceServer(urls=["stun:stun.cloudflare.com:3478"])]
